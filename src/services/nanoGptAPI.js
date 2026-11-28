@@ -247,7 +247,7 @@ STORYTELLING EXCELLENCE REQUIREMENTS:
    - Final pages: Climax, resolution, heartwarming ending with a gentle lesson
 
 5. VISUAL CONSISTENCY (CRITICAL):
-   - OUTFIT: ${childName} wears ONE specific outfit throughout. Define it clearly, with specific colors and details. Invent an outfit that fits this story's theme.
+   - OUTFIT: ${childName} wears ONE specific outfit throughout. Define it clearly, with specific colors and details. Invent an outfit that fits this story's theme. CLOTHING ONLY: the outfit is garments and footwear only — NEVER describe ${childName}'s hair, hairstyle, or hair accessories (no ponytails, pigtails, buns, braids, bows, clips, or hats that cover the hair). ${childName}'s hair always comes from their photo exactly as it is and is never part of the outfit.
    - LOCATIONS: Each location has consistent colors, furniture, and style whenever it appears. EVERY place any page is set in MUST be defined in "locations" - including the main setting and interiors. A page may only use a location name that exists in "locations".
    - **CHARACTERS**: Define ALL characters (friends, animals, adults) with specific appearance details. They MUST look exactly the same on every page! Invent original characters for this story.
    - PROPS: Any object that appears on more than one page (something ${childName} carries or uses, a magical item, a favourite toy) MUST be defined once in "props" with specific colors, shape, size and details, and listed in that page's "propsPresent". It MUST look identical every time it appears.
@@ -261,7 +261,7 @@ STORYTELLING EXCELLENCE REQUIREMENTS:
 OUTPUT FORMAT (JSON):
 {
     "title": "An evocative, memorable title (2-4 words, no character name)",
-    "characterOutfit": "Precise description of ${childName}'s outfit worn throughout",
+    "characterOutfit": "Precise description of ${childName}'s outfit worn throughout (clothing and footwear ONLY — no hair, hairstyle, or hair accessories)",
     "characters": {
         "${childName}": "The main character (will be described separately from uploaded photo)",
         "characterName2": "DETAILED appearance: species/type, size, colors, distinctive features, clothing if any. Be VERY specific!",
