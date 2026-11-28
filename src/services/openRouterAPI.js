@@ -1,5 +1,6 @@
 // OpenRouter API Service
 import logger from '../utils/logger';
+import { turnstileHeaders } from './turnstile';
 
 /**
  * Retry utility with exponential backoff
@@ -197,7 +198,7 @@ QUALITY STANDARD: Write as if this will be professionally published. Every sente
         const response = await retryWithBackoff(async () => {
             return await fetch(endpoint, {
                 method: 'POST',
-                headers: getHeaders(apiKey),
+                headers: { ...getHeaders(apiKey), ...(await turnstileHeaders()) },
                 body: JSON.stringify(requestBody)
             });
         });
@@ -310,7 +311,7 @@ Respond with a JSON object:
         const response = await retryWithBackoff(async () => {
             return await fetch(endpoint, {
                 method: 'POST',
-                headers: getHeaders(apiKey),
+                headers: { ...getHeaders(apiKey), ...(await turnstileHeaders()) },
                 body: JSON.stringify({
                     model: 'google/gemini-2.5-flash',
                     messages: [
@@ -510,7 +511,7 @@ Quality: High quality, detailed, professional.`;
         const response = await retryWithBackoff(async () => {
             return await fetch(endpoint, {
                 method: 'POST',
-                headers: getHeaders(apiKey),
+                headers: { ...getHeaders(apiKey), ...(await turnstileHeaders()) },
                 body: JSON.stringify(requestBody)
             });
         });

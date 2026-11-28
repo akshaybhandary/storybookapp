@@ -17,6 +17,7 @@
 //   images:        bytedance/seedream-v5.5 (image-to-image from the child's
 //                  photo — the model that passed the likeness test)
 import logger from '../utils/logger';
+import { turnstileHeaders } from './turnstile';
 
 const TEXT_MODEL = 'openai/gpt-4o-mini';
 const IMAGE_MODEL = 'bytedance/seedream-v5.5';
@@ -86,7 +87,7 @@ async function runJob(kind, body, timeoutMs) {
 
     const start = await fetch(JOB_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await turnstileHeaders()) },
         body: JSON.stringify({ jobId, kind, body })
     });
     if (start.status === 404) throw new Error('NanoGPT job function is not deployed yet');

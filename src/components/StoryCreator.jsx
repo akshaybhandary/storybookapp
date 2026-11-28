@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { generateStoryContent, generatePageImage, analyzePersonPhoto } from '../services/aiProvider';
 import { getCurrentProvider } from '../services/aiProvider';
-import { generateImagesInBackground, isBackgroundGenerationAvailable } from '../services/backgroundGenerator';
 
 /**
  * Generate images sequentially (for development or fallback)

@@ -1,94 +1,69 @@
-// Netlify Function - Secure proxy for Google AI Studio API
-// Node 18+ has native fetch, no need for node-fetch
+// Netlify Function — secure proxy for Google AI Studio (Gemini) API.
+//
+// Guarded by netlify/lib/guard.js: origin allowlist, Turnstile (when
+// TURNSTILE_SECRET_KEY is set) and a per-IP daily cap. Only the endpoints this
+// app uses are forwarded, so the key cannot be spent on other models.
+
+import { guardRequest, json, preflight, corsHeaders, DEFAULT_IMAGE_DAILY_CAP } from '../lib/guard.js';
 
 const API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
-exports.handler = async (event) => {
-    // Only allow POST requests
+// Exact endpoint paths the client calls (src/services/googleAPI.js).
+const ALLOWED_ENDPOINTS = new Set([
+    'models/gemini-2.5-flash:generateContent',
+    'models/gemini-2.5-flash-image:generateContent',
+    'models/imagen-3.0-generate-001:predict',
+]);
+
+export async function handler(event) {
+    if (event.httpMethod === 'OPTIONS') return preflight(event);
+
     if (event.httpMethod !== 'POST') {
-        return {
-            statusCode: 405,
-            body: JSON.stringify({ error: 'Method not allowed' })
-        };
+        return json(405, { error: 'Method not allowed' }, event);
     }
 
-    // Optional abuse protection: if TURNSTILE_SECRET_KEY is set, every request
-    // must carry a valid Cloudflare Turnstile token in the x-turnstile-token
-    // header (the client renders the Turnstile widget). Unset = no check,
-    // so this is safe to deploy before Turnstile is configured.
-    if (process.env.TURNSTILE_SECRET_KEY) {
-        const token = event.headers['x-turnstile-token'];
-        if (!token) {
-            return {
-                statusCode: 403,
-                body: JSON.stringify({ error: 'Verification required' })
-            };
-        }
-        const verify = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-                secret: process.env.TURNSTILE_SECRET_KEY,
-                response: token,
-                remoteip: event.headers['client-ip'] || ''
-            }).toString()
-        });
-        const outcome = await verify.json();
-        if (!outcome.success) {
-            return {
-                statusCode: 403,
-                body: JSON.stringify({ error: 'Verification failed' })
-            };
-        }
+    const denied = await guardRequest(event, { bucket: 'image', cap: DEFAULT_IMAGE_DAILY_CAP });
+    if (denied) return denied;
+
+    let endpoint, body;
+    try {
+        ({ endpoint, body } = JSON.parse(event.body));
+    } catch {
+        return json(400, { error: 'Invalid JSON body' }, event);
     }
+
+    if (!ALLOWED_ENDPOINTS.has(endpoint)) {
+        console.warn('google proxy rejected endpoint:', endpoint);
+        return json(403, { error: `Endpoint not allowed: ${endpoint}` }, event);
+    }
+
+    const apiKey = process.env.GOOGLE_API_KEY;
+    if (!apiKey) {
+        console.error('GOOGLE_API_KEY not configured');
+        return json(500, { error: 'API key not configured' }, event);
+    }
+
+    const url = `${API_BASE_URL}/${endpoint}?key=${apiKey}`;
+    const startTime = Date.now();
 
     try {
-        const { endpoint, body } = JSON.parse(event.body);
-        const apiKey = process.env.GOOGLE_API_KEY;
-
-        if (!apiKey) {
-            console.error('GOOGLE_API_KEY not configured');
-            return {
-                statusCode: 500,
-                body: JSON.stringify({ error: 'API key not configured' })
-            };
-        }
-
-        // Build full URL with API key
-        const url = `${API_BASE_URL}/${endpoint}?key=${apiKey}`;
-
-        console.log(`[${new Date().toISOString()}] ${endpoint} - Starting request`);
-        const startTime = Date.now();
-
         const response = await fetch(url, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         });
 
-        const duration = Date.now() - startTime;
         const data = await response.text();
+        console.log(`${endpoint} — ${response.status} in ${Date.now() - startTime}ms`);
 
-        console.log(`[${new Date().toISOString()}] ${endpoint} - Completed in ${duration}ms, status: ${response.status}`);
-
+        // Pass the provider payload through unchanged: the client parses it.
         return {
             statusCode: response.status,
-            headers: {
-                'Content-Type': 'application/json'
-            },
+            headers: corsHeaders(event),
             body: data
         };
-
     } catch (error) {
-        console.error('Function error:', error);
-        return {
-            statusCode: 500,
-            body: JSON.stringify({
-                error: 'Internal server error',
-                message: error.message
-            })
-        };
+        console.error('google proxy error:', error.message);
+        return json(500, { error: 'Internal server error', message: error.message }, event);
     }
-};
+}

@@ -1,5 +1,6 @@
 // Google AI Studio API Service (via secure Netlify function)
 import logger from '../utils/logger';
+import { turnstileHeaders } from './turnstile';
 
 // Use Netlify function in production, direct API in development
 const isProduction = import.meta.env.PROD;
@@ -60,7 +61,7 @@ async function callGoogleAPI(endpoint, requestBody, apiKey) {
         // Production: Use Netlify function to keep API key secure
         const response = await fetch(FUNCTION_URL, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...(await turnstileHeaders()) },
             body: JSON.stringify({
                 endpoint,
                 body: requestBody

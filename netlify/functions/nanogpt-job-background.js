@@ -8,12 +8,22 @@
 // Results are handed over through Netlify Blobs (store "nanogpt-jobs",
 // key = jobId) and deleted by the status function once read.
 //
+// Guarded by netlify/lib/guard.js: origin allowlist, Turnstile (when
+// TURNSTILE_SECRET_KEY is set) and a per-IP daily cap. Only the models this
+// app uses are forwarded.
+//
 // Environment variables:
-//   NANOGPT_API_KEY     required (also accepts the name nano_gpt_key)
-//   NANOGPT_TEXT_MODEL  optional override for the chat model
-//   NANOGPT_IMAGE_MODEL optional override for the image model
+//   NANOGPT_API_KEY        required (also accepts the name nano_gpt_key)
+//   NANOGPT_TEXT_MODEL     optional override for the chat model
+//   NANOGPT_IMAGE_MODEL    optional override for the image model
+//   NANOGPT_PROBE_ENABLED  set to 'true' to allow the kind:'probe' diagnostic
 
-const { getStore, connectLambda } = require('@netlify/blobs');
+import { getStore, connectLambda } from '@netlify/blobs';
+import {
+    guardRequest,
+    DEFAULT_CHAT_DAILY_CAP,
+    DEFAULT_IMAGE_DAILY_CAP,
+} from '../lib/guard.js';
 
 // These handlers run in Lambda compatibility mode, where the Blobs context
 // is NOT injected automatically — connectLambda(event) wires it up from the
@@ -29,7 +39,12 @@ function jobsStore() {
 const CHAT_URL = 'https://api.nano-gpt.com/api/v1/chat/completions';
 const IMAGE_URL = 'https://api.nano-gpt.com/v1/images/generations';
 
-exports.handler = async (event) => {
+// The proxy forwards the client's body to a paid API, so pin the models this
+// app actually uses. A server-side env override is trusted and skips the check.
+const ALLOWED_TEXT_MODELS = new Set(['openai/gpt-4o-mini']);
+const ALLOWED_IMAGE_MODELS = new Set(['bytedance/seedream-v5.5']);
+
+export const handler = async (event) => {
     try { connectLambda(event); } catch { /* manual config may still apply */ }
     let jobId, kind, body;
     try {
@@ -43,7 +58,26 @@ exports.handler = async (event) => {
         return { statusCode: 400 };
     }
 
-    const store = jobsStore();
+    const denied = await guardRequest(event, {
+        bucket: kind === 'image' ? 'image' : 'chat',
+        cap: kind === 'image' ? DEFAULT_IMAGE_DAILY_CAP : DEFAULT_CHAT_DAILY_CAP,
+    });
+    if (denied) return denied;
+
+    if (kind === 'probe' && process.env.NANOGPT_PROBE_ENABLED !== 'true') {
+        return { statusCode: 403, body: JSON.stringify({ error: 'Probe disabled' }) };
+    }
+
+    let store;
+    try {
+        store = jobsStore();
+    } catch (error) {
+        // Without the job store there is nowhere to hand the result over.
+        // Fail loudly in the logs, quietly to the caller (background functions
+        // ignore the response).
+        console.error('nanogpt-job: Blobs unavailable:', error.message);
+        return { statusCode: 202 };
+    }
     const apiKey = process.env.NANOGPT_API_KEY || process.env.nano_gpt_key;
 
     async function put(record) {
@@ -84,7 +118,12 @@ exports.handler = async (event) => {
         }
 
         if (kind === 'chat') {
-            if (process.env.NANOGPT_TEXT_MODEL) body.model = process.env.NANOGPT_TEXT_MODEL;
+            if (process.env.NANOGPT_TEXT_MODEL) {
+                body.model = process.env.NANOGPT_TEXT_MODEL;
+            } else if (!ALLOWED_TEXT_MODELS.has(body?.model)) {
+                await put({ status: 'error', error: `Model not allowed: ${body?.model}` });
+                return { statusCode: 403 };
+            }
             await put({ status: 'working', stage: 'generating' });
             const res = await fetch(CHAT_URL, {
                 method: 'POST',
@@ -103,7 +142,12 @@ exports.handler = async (event) => {
         }
 
         if (kind === 'image') {
-            if (process.env.NANOGPT_IMAGE_MODEL) body.model = process.env.NANOGPT_IMAGE_MODEL;
+            if (process.env.NANOGPT_IMAGE_MODEL) {
+                body.model = process.env.NANOGPT_IMAGE_MODEL;
+            } else if (!ALLOWED_IMAGE_MODELS.has(body?.model)) {
+                await put({ status: 'error', error: `Model not allowed: ${body?.model}` });
+                return { statusCode: 403 };
+            }
             await put({ status: 'working', stage: 'generating' });
             const res = await fetch(IMAGE_URL, {
                 method: 'POST',
