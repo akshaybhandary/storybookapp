@@ -1308,6 +1308,18 @@ body {
         font-size: 1.25rem;
     }
 
+    /* The three section links plus the two controls do not fit at phone width
+       and pushed the header 173px past the viewport, so the page scrolled
+       sideways and the cart sat off-screen. Drop the links; they only jump to
+       sections further down the same page. */
+    .nav-links {
+        display: none;
+    }
+
+    .nav-buttons {
+        gap: 0.5rem;
+    }
+
     .hero-content {
         padding: 1rem;
     }
