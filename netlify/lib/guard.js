@@ -12,7 +12,7 @@
 //   3. A per-IP daily call cap in Netlify Blobs. Fails open when Blobs is
 //      unavailable: a soft cost guard must never take the product down. The
 //      backstop for a determined attacker is a hard spend limit set in the
-//      NanoGPT / OpenRouter / Google dashboards.
+//      NanoGPT dashboard.
 //
 // Model and endpoint allowlists live next to each handler, since they differ
 // per provider.

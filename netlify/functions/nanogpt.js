@@ -11,8 +11,8 @@
 //   { status: 'done', result }                   — chat JSON or { dataUrl }
 //   { status: 'error', error }                   — generation failed
 //   { status: 'not_configured' }                 — NANOGPT_API_KEY not set;
-//                                                  the client falls back to
-//                                                  the OpenRouter path
+//                                                  the client surfaces a
+//                                                  setup error
 
 const { getStore, connectLambda } = require('@netlify/blobs');
 

@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { generateStoryContent, generatePageImage, analyzePersonPhoto } from '../services/aiProvider';
-import { getCurrentProvider } from '../services/aiProvider';
 
 /**
  * Generate images sequentially (for development or fallback)

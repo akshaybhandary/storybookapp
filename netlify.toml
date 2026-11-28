@@ -5,7 +5,4 @@
 [functions]
   # Increase timeout to maximum (26 seconds on Pro plan)
   node_bundler = "esbuild"
-  
-[functions.openrouter]
-  # Maximum timeout - requires Pro plan
-  timeout = 26
+

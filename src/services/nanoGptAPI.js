@@ -1,6 +1,6 @@
 // NanoGPT API Service — story text, photo analysis, and Seedream images.
 //
-// Mirrors the openRouterAPI interface so aiProvider can route between them:
+// The only AI provider in the app. aiProvider.js delegates here:
 //   generateStoryContent(childName, theme, pageCount, apiKey, childAge)
 //   analyzePersonPhoto(photoBase64, personName, apiKey, childAge)
 //   generatePageImage(imagePrompt, apiKey, pageNumber, childPhoto, childName,
@@ -10,7 +10,7 @@
 // start /.netlify/functions/nanogpt-job-background, poll
 // /.netlify/functions/nanogpt for the result. Until NANOGPT_API_KEY is set,
 // this module throws an error with `notConfigured = true`, which aiProvider
-// uses to fall back to the OpenRouter path automatically.
+// uses to surface a clear error when NANOGPT_API_KEY is missing.
 //
 // Models (overridable server-side via NANOGPT_TEXT_MODEL / NANOGPT_IMAGE_MODEL):
 //   text + vision: openai/gpt-4o-mini (cheap, strong JSON, sees photos)
@@ -206,7 +206,7 @@ Respond with JSON only: { "locations": { "name": "vivid description" }, "props":
 }
 
 /**
- * Generate story content (same prompt + output shape as the OpenRouter path)
+ * Generate story content (prompt and output shape are the app's standard)
  */
 export async function generateStoryContent(childName, theme, pageCount, apiKey, childAge = '4-8') {
     logger.storyGenerationStart(childName, theme, pageCount);
@@ -308,8 +308,7 @@ QUALITY STANDARD: Write as if this will be professionally published. Every sente
 
 /**
  * Analyze child's photo into a character description (vision chat call).
- * Fallbacks use personName — the OpenRouter version's fallback referenced an
- * undefined variable; this one doesn't.
+ * Fallbacks use personName, which is always defined here.
  */
 export async function analyzePersonPhoto(photoBase64, personName, apiKey, childAge = null) {
     logger.info('CHARACTER', 'Analyzing person photo via NanoGPT', { childAge });
