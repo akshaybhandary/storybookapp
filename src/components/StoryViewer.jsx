@@ -55,13 +55,37 @@ function bytesToBase64(bytes) {
     return btoa(bin);
 }
 
-async function uploadBookFile(orderRef, part, bytes) {
+async function uploadBookFile(orderRef, part, bytes, uploadToken) {
     const res = await fetch('/.netlify/functions/book-files', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            'x-upload-token': uploadToken
+        },
         body: JSON.stringify({ orderRef, part, dataBase64: bytesToBase64(bytes) })
     });
     if (!res.ok) throw new Error('Could not upload the print files. Please try again.');
+}
+
+// Print uploads are authenticated: the server allocates the order reference
+// and hands back a short-lived token bound to it, because the upload endpoint
+// refuses writes that do not carry one.
+async function requestUploadToken() {
+    const res = await fetch('/.netlify/functions/book-upload-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 501) {
+        const err = new Error(data.message || 'Print ordering is coming soon.');
+        err.notConfigured = true;
+        throw err;
+    }
+    if (!res.ok || !data.orderRef || !data.token) {
+        throw new Error(data.error || 'Could not start your order. Please try again.');
+    }
+    return data; // { orderRef, token, expiresAt }
 }
 
 export default function StoryViewer({ story, onClose, onStorySaved, isGenerating = false }) {
@@ -126,7 +150,7 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
         setIsPreparingPrint(true);
         try {
             setOrderMessage('Preparing your print files…');
-            const orderRef = crypto.randomUUID();
+            const { orderRef, token } = await requestUploadToken();
             const cover = story.pages?.find((p) => p.isCover);
             const storyPages = (story.pages || []).filter((p) => !p.isCover);
             const book = {
@@ -156,9 +180,9 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                 }
             );
             setOrderMessage('Uploading your print files…');
-            await uploadBookFile(orderRef, 'interior', interior);
-            await uploadBookFile(orderRef, 'cover', coverPdf);
-            await uploadBookFile(orderRef, 'meta', new TextEncoder().encode(JSON.stringify({ pageCount })));
+            await uploadBookFile(orderRef, 'interior', interior, token);
+            await uploadBookFile(orderRef, 'cover', coverPdf, token);
+            await uploadBookFile(orderRef, 'meta', new TextEncoder().encode(JSON.stringify({ pageCount })), token);
             const { url } = await startCheckout(tier, { bookRef: orderRef });
             window.location.href = url;
         } catch (err) {

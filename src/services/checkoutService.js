@@ -31,6 +31,13 @@ export async function startCheckout(tier, options = {}) {
         err.notConfigured = true;
         throw err;
     }
+    // Print tiers are refused (422) until both print files are staged, so the
+    // customer never pays for a book the print partner cannot produce.
+    if (res.status === 422) {
+        const err = new Error(data.message || data.error || 'Your print files are not ready. Please try again.');
+        err.printFilesMissing = true;
+        throw err;
+    }
     if (!res.ok) {
         throw new Error(data.error || 'Checkout failed. Please try again.');
     }

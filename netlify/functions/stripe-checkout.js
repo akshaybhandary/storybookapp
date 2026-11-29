@@ -6,6 +6,7 @@
 //   STRIPE_PRICE_DIGITAL           price_... or per-region: "US:price_a,CA:price_b,GB:price_c"
 //   STRIPE_PRICE_SOFTCOVER         same format
 //   STRIPE_PRICE_HARDCOVER         same format
+//   SITE_URL                       optional; defaults to https://lumifables.com
 //
 // Notes:
 //   - Stripe Tax must be ACTIVE in the same Stripe mode (test/live) as the
@@ -13,6 +14,9 @@
 //   - Print tiers collect a shipping address and charge a flat shipping rate
 //     (SHIPPING_FLAT_CENTS, in the session currency). Adjust the rate in one
 //     place here when real Lulu shipping costs are known.
+//   - The post-payment redirect is ALWAYS SITE_URL, never the request's
+//     Origin header: a caller must not be able to send a real payment to a
+//     page it controls.
 //
 // The client sends { tier, region } where region is US | CA | GB. Prices are
 // localized per region (USD/CAD/GBP), so configure one Stripe price per
@@ -20,6 +24,9 @@
 //
 // Until those are set the function returns 501 and the UI shows a friendly
 // "coming soon" message, so it is safe to deploy this at any time.
+
+import { getStore, connectLambda } from '@netlify/blobs';
+import { corsHeaders, isAllowedOrigin, requestOrigin } from '../lib/guard.js';
 
 const PRICE_ENV = {
     digital: 'STRIPE_PRICE_DIGITAL',
@@ -33,6 +40,14 @@ const VALID_REGIONS = new Set(['US', 'CA', 'GB']);
 // (699 = $6.99 / CA$6.99 / £6.99). Placeholder until Lulu's real per-region
 // shipping is wired — change here only.
 const SHIPPING_FLAT_CENTS = 699;
+
+const SITE_URL = (process.env.SITE_URL || 'https://lumifables.com').replace(/\/+$/, '');
+
+const ORDER_REF_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+function json(statusCode, payload, event) {
+    return { statusCode, headers: corsHeaders(event), body: JSON.stringify(payload) };
+}
 
 // Resolve the price ID for the given region. Supports both formats:
 //   "price_123"                       → same ID for every region
@@ -51,23 +66,46 @@ function resolvePriceId(raw, region) {
     return null;
 }
 
-const CORS_HEADERS = {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
-};
+// A print order is only payable once both print files are actually staged,
+// otherwise the customer pays for a book Lulu cannot produce.
+async function printFilesReady(event, bookRef) {
+    try {
+        try { connectLambda(event); } catch { /* already connected */ }
+        const store = getStore('book-files');
+        const [interior, cover] = await Promise.all([
+            store.getMetadata(`${bookRef}/interior`),
+            store.getMetadata(`${bookRef}/cover`)
+        ]);
+        return Boolean(interior && cover);
+    } catch (error) {
+        console.error('print file check failed:', error.message);
+        return false;
+    }
+}
 
-exports.handler = async (event) => {
+export const handler = async (event) => {
     if (event.httpMethod === 'OPTIONS') {
-        return { statusCode: 204, headers: CORS_HEADERS, body: '' };
+        return {
+            statusCode: 204,
+            headers: {
+                ...corsHeaders(event),
+                'Access-Control-Allow-Methods': 'POST, OPTIONS',
+                'Access-Control-Allow-Headers': 'Content-Type',
+                'Access-Control-Max-Age': '86400'
+            },
+            body: ''
+        };
     }
     if (event.httpMethod !== 'POST') {
-        return {
-            statusCode: 405,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({ error: 'Method not allowed' })
-        };
+        return json(405, { error: 'Method not allowed' }, event);
+    }
+
+    // A browser on our own site sends its Origin; anything else is refused.
+    // (Server-to-server callers send no Origin and are judged by the price
+    // and file checks below.)
+    const origin = requestOrigin(event);
+    if (origin && !isAllowedOrigin(origin)) {
+        return json(403, { error: 'Origin not allowed' }, event);
     }
 
     // Accept the lowercase name too — the key was added to Netlify env as
@@ -75,25 +113,17 @@ exports.handler = async (event) => {
     const secret = process.env.STRIPE_SECRET_KEY || process.env.stripe_secret_key;
 
     if (!secret) {
-        return {
-            statusCode: 501,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({
-                error: 'not_configured',
-                message: 'Payments are coming soon — checkout is not configured yet.'
-            })
-        };
+        return json(501, {
+            error: 'not_configured',
+            message: 'Payments are coming soon — checkout is not configured yet.'
+        }, event);
     }
 
     let tier, region, bookRef;
     try {
         ({ tier, region, bookRef } = JSON.parse(event.body));
     } catch (e) {
-        return {
-            statusCode: 400,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({ error: 'Invalid JSON body' })
-        };
+        return json(400, { error: 'Invalid JSON body' }, event);
     }
 
     if (!VALID_REGIONS.has(region)) region = 'US';
@@ -101,19 +131,28 @@ exports.handler = async (event) => {
     const priceEnvName = PRICE_ENV[tier];
     const priceId = priceEnvName && resolvePriceId(process.env[priceEnvName] || '', region);
     if (!priceId) {
-        return {
-            statusCode: 501,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({
-                error: 'not_configured',
-                message: `Payments are coming soon — no Stripe price configured for tier "${tier}".`
-            })
-        };
+        return json(501, {
+            error: 'not_configured',
+            message: `Payments are coming soon — no Stripe price configured for tier "${tier}".`
+        }, event);
     }
 
-    const origin = event.headers.origin || `https://${event.headers.host}` || 'https://lumifables.com';
-
     const isPrint = tier === 'softcover' || tier === 'hardcover';
+
+    if (isPrint) {
+        if (!ORDER_REF_RE.test(bookRef || '')) {
+            return json(422, {
+                error: 'missing_print_files',
+                message: 'Your print files are not ready yet. Please try again.'
+            }, event);
+        }
+        if (!(await printFilesReady(event, bookRef))) {
+            return json(422, {
+                error: 'missing_print_files',
+                message: 'Your print files did not finish uploading. Please try again.'
+            }, event);
+        }
+    }
 
     // Create the Checkout Session (Stripe REST API, form-encoded — no SDK needed)
     const params = new URLSearchParams({
@@ -131,8 +170,8 @@ exports.handler = async (event) => {
             'metadata[book_ref]': String(bookRef).slice(0, 64),
             'payment_intent_data[metadata][book_ref]': String(bookRef).slice(0, 64)
         } : {}),
-        success_url: `${origin}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${origin}/?checkout=cancelled`
+        success_url: `${SITE_URL}/?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${SITE_URL}/?checkout=cancelled`
     });
 
     // Print orders need a delivery address for the print partner, and carry a
@@ -168,24 +207,12 @@ exports.handler = async (event) => {
 
         if (!res.ok) {
             console.error('Stripe error:', JSON.stringify(data));
-            return {
-                statusCode: 502,
-                headers: CORS_HEADERS,
-                body: JSON.stringify({ error: data.error?.message || 'Stripe request failed' })
-            };
+            return json(502, { error: data.error?.message || 'Stripe request failed' }, event);
         }
 
-        return {
-            statusCode: 200,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({ url: data.url })
-        };
+        return json(200, { url: data.url }, event);
     } catch (error) {
         console.error('Checkout function error:', error);
-        return {
-            statusCode: 500,
-            headers: CORS_HEADERS,
-            body: JSON.stringify({ error: 'Internal server error' })
-        };
+        return json(500, { error: 'Internal server error' }, event);
     }
 };
