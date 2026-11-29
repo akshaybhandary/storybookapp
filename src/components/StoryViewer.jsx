@@ -5,6 +5,7 @@ import { generateEPUB } from '../utils/epubGenerator';
 import { buildPrintPdf, buildPrintPdfWithCount, buildCoverPdf } from '../utils/printPdf';
 import { loadPrintFontBytes } from '../utils/printFonts';
 import { startCheckout } from '../services/checkoutService';
+import { turnstileHeaders } from '../services/turnstile';
 import { usePricing } from '../utils/pricing';
 
 // Convert an image data URL to JPEG (the PDF builder embeds JPEG directly).
@@ -73,7 +74,7 @@ async function uploadBookFile(orderRef, part, bytes, uploadToken) {
 async function requestUploadToken() {
     const res = await fetch('/.netlify/functions/book-upload-token', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await turnstileHeaders()) },
         body: '{}'
     });
     const data = await res.json().catch(() => ({}));
