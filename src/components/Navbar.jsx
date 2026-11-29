@@ -6,10 +6,10 @@ export default function Navbar({ onCreateStory, onOpenLibrary, libraryCount, the
                 <h1>LumiFables</h1>
             </div>
             {showNavLinks && (
-                <div className="nav-links" style={{ display: 'flex', gap: '2rem', marginLeft: '2rem' }}>
-                    <a href="#how-it-works" className="nav-link" style={{ color: 'var(--text-secondary)', textDecoration: 'none', fontWeight: 500 }}>How It Works</a>
-                    <a href="#pricing" className="nav-link" style={{ color: 'var(--text-secondary)', textDecoration: 'none', fontWeight: 500 }}>Pricing</a>
-                    <a href="#gallery" className="nav-link" style={{ color: 'var(--text-secondary)', textDecoration: 'none', fontWeight: 500 }}>Gallery</a>
+                <div className="nav-links">
+                    <a href="#why-us" className="nav-link">Why Us</a>
+                    <a href="#pricing" className="nav-link">Pricing</a>
+                    <a href="#gallery" className="nav-link">Gallery</a>
                 </div>
             )}
             <div className="nav-buttons">
