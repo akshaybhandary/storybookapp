@@ -80,6 +80,12 @@ async function downscaleDataUrl(dataUrl, maxDim = 1024) {
 // Production generation runs as a background job: Seedream takes 30–80s and
 // a full story call 20–40s, both far past a normal function's ~10s limit.
 // Start the job, then poll the status function until it completes.
+//
+// Polls are light (?light=1): an image result is a ~5 MB base64 body, and
+// downloading it on the poll that discovers completion made the handover a
+// coin flip — worse, the status endpoint used to delete the result on first
+// read, so one broken transfer lost the image for good. Now the result stays
+// put until acked: poll light, fetch the full result with retries, then ack.
 async function runJob(kind, body, timeoutMs) {
     const jobId = (window.crypto && crypto.randomUUID)
         ? crypto.randomUUID()
@@ -92,20 +98,48 @@ async function runJob(kind, body, timeoutMs) {
     });
     if (start.status === 404) throw new Error('NanoGPT job function is not deployed yet');
 
+    const statusUrl = `${FUNCTION_URL}?jobId=${encodeURIComponent(jobId)}`;
     const deadline = Date.now() + timeoutMs;
+    let done = false;
     while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 2500));
-        const res = await fetch(`${FUNCTION_URL}?jobId=${encodeURIComponent(jobId)}`);
-        const data = await res.json().catch(() => ({}));
+        const res = await fetch(`${statusUrl}&light=1`).catch(() => null);
+        const data = res ? await res.json().catch(() => ({})) : {};
         if (data.status === 'not_configured') throw notConfiguredError();
-        if (data.status === 'done') return data.result;
+        if (data.status === 'done') { done = true; break; }
         if (data.status === 'error') {
             if (data.error === 'not_configured') throw notConfiguredError();
             throw new Error(data.error || 'NanoGPT generation failed');
         }
         // 'pending' — keep polling
     }
-    throw new Error('NanoGPT generation timed out — please try again');
+    if (!done) throw new Error('NanoGPT generation timed out — please try again');
+
+    // Fetch the full result. Reads no longer delete it, so a broken transfer
+    // is safe to retry; ack once it is safely in hand.
+    let lastError = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+            const res = await fetch(statusUrl);
+            const data = await res.json();
+            if (data.status === 'done') {
+                fetch(`${statusUrl}&ack=1`).catch(() => { /* best effort */ });
+                return data.result;
+            }
+            if (data.status === 'error') {
+                if (data.error === 'not_configured') throw notConfiguredError();
+                const definitive = new Error(data.error || 'NanoGPT generation failed');
+                definitive.noRetry = true;
+                throw definitive;
+            }
+            lastError = new Error('Result was not ready');
+        } catch (error) {
+            if (error.notConfigured || error.noRetry) throw error;
+            lastError = error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw lastError || new Error('Could not download the generated result');
 }
 
 async function callChat(body, apiKey) {

@@ -3,8 +3,14 @@
 // Generation itself runs in nanogpt-job-background (Seedream takes 30–80s,
 // far past a normal function's ~10s limit). The client starts a job there
 // with its own jobId, then polls GET /.netlify/functions/nanogpt?jobId=…
-// Results live in Netlify Blobs (store "nanogpt-jobs") and are deleted here
-// once read, so results don't pile up.
+// Results live in Netlify Blobs (store "nanogpt-jobs").
+//
+// Results are NOT deleted on read: an image result is a ~5 MB base64 body,
+// and a single broken transfer used to destroy the only copy, leaving the
+// client to time out and show a placeholder. Instead the client polls with
+// ?light=1 (tiny response, no result payload) until the job is done, fetches
+// the full result with retries, then sends ?ack=1 to delete it. Un-acked
+// results expire after 30 minutes so they don't pile up.
 //
 // Responses:
 //   { status: 'pending' }                        — job still running
@@ -13,6 +19,8 @@
 //   { status: 'not_configured' }                 — NANOGPT_API_KEY not set;
 //                                                  the client surfaces a
 //                                                  setup error
+
+const RESULT_TTL_MS = 30 * 60 * 1000;
 
 const { getStore, connectLambda } = require('@netlify/blobs');
 
@@ -53,14 +61,32 @@ exports.handler = async (event) => {
 
     const jobId = event.queryStringParameters?.jobId;
     if (!jobId) return json(400, { error: 'Missing jobId' });
+    const light = event.queryStringParameters?.light === '1';
+    const ack = event.queryStringParameters?.ack === '1';
 
     try {
         const store = jobsStore();
+
+        // The client acks once it has safely received the full result; only
+        // then is the record deleted.
+        if (ack) {
+            await store.delete(jobId).catch(() => {});
+            return json(200, { status: 'acked' });
+        }
+
         const record = await store.get(jobId, { type: 'json' });
         if (!record) return json(200, { status: 'pending' });
         if (record.status === 'done' || record.status === 'error') {
-            // One-shot handover: remove the result once it's been read.
-            await store.delete(jobId).catch(() => {});
+            // Expire stale results so un-acked records don't pile up.
+            if (record.createdAt && Date.now() - record.createdAt > RESULT_TTL_MS) {
+                await store.delete(jobId).catch(() => {});
+                return json(200, { status: 'error', error: 'Result expired — please try again' });
+            }
+            // Light polls learn the outcome without downloading the payload
+            // (error text is small, so it still travels with a light poll).
+            if (light) return json(200, record.status === 'error'
+                ? { status: 'error', error: record.error }
+                : { status: record.status });
             return json(200, record);
         }
         return json(200, { status: 'pending', stage: record.stage || null });

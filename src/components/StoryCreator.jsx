@@ -1,6 +1,20 @@
 import { useState } from 'react';
 import { generateStoryContent, generatePageImage, analyzePersonPhoto } from '../services/aiProvider';
 
+// One retry per illustration: a single failed generation used to leave a
+// permanent placeholder page with no signal to the customer. A second
+// attempt recovers most transient failures; a page that fails twice is
+// still marked failed (image: null) and the viewer blocks print ordering
+// for books with missing illustrations.
+async function generatePageImageWithRetry(...args) {
+    try {
+        return await generatePageImage(...args);
+    } catch (error) {
+        console.warn('Illustration failed once, retrying:', error.message);
+        return await generatePageImage(...args);
+    }
+}
+
 /**
  * Generate images sequentially (for development or fallback)
  * Each API call stays under 26s Netlify timeout
@@ -180,7 +194,7 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
             let coverImageUrl = null;
             const locationAnchors = {};
             try {
-                const coverUrl = await generatePageImage(
+                const coverUrl = await generatePageImageWithRetry(
                     `Create a stunning storybook cover illustration. The cover should show ${childName} as the main character in an exciting pose or scene that captures the essence of the story. Style: vibrant, child-friendly, professional children's book cover art. Leave calm, empty space at the top of the image - the title is printed there later. Do not render any title, words, or letters on the cover.`,
                     0, photoPreview, childName, characterDescription,
                     {
@@ -209,7 +223,7 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
                     const pageRefs = [];
                     if (coverImageUrl) pageRefs.push(coverImageUrl);
                     if (pageData.location && locationAnchors[pageData.location]) pageRefs.push(locationAnchors[pageData.location]);
-                    const imageUrl = await generatePageImage(
+                    const imageUrl = await generatePageImageWithRetry(
                         pageData.imagePrompt,
                         pageData.pageNumber,
                         photoPreview,

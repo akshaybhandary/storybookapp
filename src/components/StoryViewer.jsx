@@ -98,7 +98,39 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
     const [orderMessage, setOrderMessage] = useState(null);
     const [isPreparingPrint, setIsPreparingPrint] = useState(false);
     const [reviewTier, setReviewTier] = useState(null);
+    // Email gate: the cover + first story pages are free to read; the rest
+    // of the book unlocks when the reader leaves an email (once per device).
+    const [emailUnlocked, setEmailUnlocked] = useState(() => {
+        try { return localStorage.getItem('lumifables:email-unlocked') === '1'; } catch { return false; }
+    });
+    const [gateEmail, setGateEmail] = useState('');
+    const [gateError, setGateError] = useState(null);
+    const [gateBusy, setGateBusy] = useState(false);
     const pricing = usePricing();
+
+    const handleEmailUnlock = async () => {
+        const email = gateEmail.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+            setGateError('Please enter a valid email address.');
+            return;
+        }
+        setGateBusy(true);
+        setGateError(null);
+        try {
+            const res = await fetch('/.netlify/functions/email-unlock', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            if (!res.ok) throw new Error('unlock request failed');
+            try { localStorage.setItem('lumifables:email-unlocked', '1'); } catch { /* private mode */ }
+            setEmailUnlocked(true);
+        } catch {
+            setGateError('Something went wrong — please try again.');
+        } finally {
+            setGateBusy(false);
+        }
+    };
 
     // Digital downloads (PDF + eBook) unlock per-book after the digital
     // checkout. App.jsx records the purchase in localStorage when Stripe
@@ -147,11 +179,19 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
     // attached — the webhook hands it to the print order after payment.
     const handleOrderPrint = async (tier) => {
         setOrderMessage(null);
+        // Never print a book with missing illustrations: a failed page used
+        // to slip through silently and the customer paid for blank picture
+        // pages. The review panel shows the same warning and disables its
+        // approve button; this is the backstop.
+        const missing = (story.pages || []).filter((p) => !p.isLoading && !p.image).length;
+        if (missing > 0) {
+            setOrderMessage(`Some illustrations didn't finish generating (${missing} page${missing === 1 ? '' : 's'} missing), so this book isn't ready to print. Please generate the book again so every page has its picture.`);
+            return;
+        }
         setReviewTier(null);
         setIsPreparingPrint(true);
         try {
             setOrderMessage('Preparing your print files…');
-            const { orderRef, token } = await requestUploadToken();
             const cover = story.pages?.find((p) => p.isCover);
             const storyPages = (story.pages || []).filter((p) => !p.isCover);
             const book = {
@@ -180,7 +220,10 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                     spinePt: dims.spinePt || (tier === 'hardcover' ? 40 : 6)
                 }
             );
+            // Mint the upload token only now: its 15-minute window should
+            // cover the uploads, not the PDF build above.
             setOrderMessage('Uploading your print files…');
+            const { orderRef, token } = await requestUploadToken();
             await uploadBookFile(orderRef, 'interior', interior, token);
             await uploadBookFile(orderRef, 'cover', coverPdf, token);
             await uploadBookFile(orderRef, 'meta', new TextEncoder().encode(JSON.stringify({ pageCount })), token);
@@ -266,6 +309,14 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
     const storyPageCount = (story.pages || []).filter((p) => !p.isCover).length;
     const artPageCount = (story.pages || []).filter((p) => !p.isCover && p.image).length;
     const printPageTotal = 4 + storyPageCount + 1 + Math.min(2, Math.ceil(artPageCount / 4)) + 3;
+
+    // Pages whose illustration failed permanently (not still loading).
+    const missingArtCount = (story.pages || []).filter((p) => !p.isLoading && !p.image).length;
+    const hasMissingArt = missingArtCount > 0;
+
+    // Email gate: cover + first 3 story pages (indexes 0–3) are free.
+    const FREE_VIEW_PAGES = 4;
+    const gateLocked = !isGenerating && !digitalPaid && !emailUnlocked && currentPage >= FREE_VIEW_PAGES;
 
     return (
         <div className="modal active">
@@ -368,11 +419,16 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                                 <p className="print-review-note">
                                     This is the book that will be printed. Check the face and the name on the pages — personalized books are printed just for you and can&apos;t be returned.
                                 </p>
+                                {hasMissingArt && (
+                                    <p className="print-review-warning">
+                                        ⚠️ {missingArtCount} page{missingArtCount === 1 ? ' is' : 's are'} missing an illustration — a printed book would have blank picture pages, so ordering is paused. Please generate the book again so every page has its picture.
+                                    </p>
+                                )}
                                 <div className="print-review-actions">
                                     <button
                                         className="action-btn order-print-btn"
                                         onClick={() => handleOrderPrint(reviewTier)}
-                                        disabled={isPreparingPrint}
+                                        disabled={isPreparingPrint || hasMissingArt}
                                     >
                                         {isPreparingPrint ? 'Preparing print files…' : '✓ Approve — order this book'}
                                     </button>
@@ -388,7 +444,34 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                         )}
                     </div>
 
-                    {/* Book-style spread layout */}
+                    {/* Book-style spread layout — or the email gate once the
+                        reader turns past the free pages */}
+                    {gateLocked ? (
+                        <div className="email-gate">
+                            <div className="email-gate-icon">📖</div>
+                            <h3>Enjoying {story.childName}&apos;s story?</h3>
+                            <p>Enter your email to read the rest of the book — all {story.pages.length} pages.</p>
+                            <div className="email-gate-form">
+                                <input
+                                    type="email"
+                                    value={gateEmail}
+                                    onChange={(e) => setGateEmail(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') handleEmailUnlock(); }}
+                                    placeholder="you@example.com"
+                                    autoComplete="email"
+                                />
+                                <button
+                                    className="action-btn order-print-btn"
+                                    onClick={handleEmailUnlock}
+                                    disabled={gateBusy}
+                                >
+                                    {gateBusy ? 'Unlocking…' : 'Show me the rest'}
+                                </button>
+                            </div>
+                            {gateError && <p className="email-gate-error">{gateError}</p>}
+                            <p className="email-gate-note">We&apos;ll only email you about your book. No spam, ever.</p>
+                        </div>
+                    ) : (
                     <div className="book-spread">
                         {story.pages.map((page, index) => {
                             // Special rendering for cover page
@@ -496,6 +579,7 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                             );
                         })}
                     </div>
+                    )}
 
                     <div className="page-navigation">
                         <button
