@@ -28,8 +28,10 @@ const ALLOWED_ORIGINS = new Set([
     'http://127.0.0.1:8888',
 ]);
 
-// A full 24-page book is 25 image calls; the cap leaves room for one retry.
-export const DEFAULT_IMAGE_DAILY_CAP = 60;
+// A full 24-page book is 25 image calls. 300/day per IP leaves room for
+// about a dozen books — retries, shared household IPs and carrier NATs
+// included — while still capping worst-case image spend per IP per day.
+export const DEFAULT_IMAGE_DAILY_CAP = 300;
 export const DEFAULT_CHAT_DAILY_CAP = 120;
 
 const LIMITS_STORE = 'generation-limits';

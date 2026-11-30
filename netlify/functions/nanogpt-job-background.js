@@ -58,16 +58,6 @@ export const handler = async (event) => {
         return { statusCode: 400 };
     }
 
-    const denied = await guardRequest(event, {
-        bucket: kind === 'image' ? 'image' : 'chat',
-        cap: kind === 'image' ? DEFAULT_IMAGE_DAILY_CAP : DEFAULT_CHAT_DAILY_CAP,
-    });
-    if (denied) return denied;
-
-    if (kind === 'probe' && process.env.NANOGPT_PROBE_ENABLED !== 'true') {
-        return { statusCode: 403, body: JSON.stringify({ error: 'Probe disabled' }) };
-    }
-
     let store;
     try {
         store = jobsStore();
@@ -78,11 +68,34 @@ export const handler = async (event) => {
         console.error('nanogpt-job: Blobs unavailable:', error.message);
         return { statusCode: 202 };
     }
-    const apiKey = process.env.NANOGPT_API_KEY || process.env.nano_gpt_key;
 
     async function put(record) {
         await store.setJSON(jobId, { ...record, createdAt: Date.now() });
     }
+
+    const denied = await guardRequest(event, {
+        bucket: kind === 'image' ? 'image' : 'chat',
+        cap: kind === 'image' ? DEFAULT_IMAGE_DAILY_CAP : DEFAULT_CHAT_DAILY_CAP,
+    });
+    if (denied) {
+        // Background-function responses never reach the client, so a refusal
+        // that lives only in this return value looks to the client like a job
+        // that runs forever — it polls a jobId that was never started until
+        // its timeout. Mirror the refusal into the job record instead: the
+        // client's first poll surfaces the real reason (e.g. the daily cap)
+        // immediately.
+        try {
+            const message = JSON.parse(denied.body || '{}').error || 'Generation request was refused';
+            await put({ status: 'error', error: message });
+        } catch { /* best effort — the client timeout remains the fallback */ }
+        return denied;
+    }
+
+    if (kind === 'probe' && process.env.NANOGPT_PROBE_ENABLED !== 'true') {
+        return { statusCode: 403, body: JSON.stringify({ error: 'Probe disabled' }) };
+    }
+
+    const apiKey = process.env.NANOGPT_API_KEY || process.env.nano_gpt_key;
 
     if (!apiKey) {
         await put({ status: 'error', error: 'not_configured' });
