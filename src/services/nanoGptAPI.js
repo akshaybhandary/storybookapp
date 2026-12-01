@@ -25,6 +25,11 @@ const IMAGE_MODEL = 'bytedance/seedream-v5.5';
 // result small enough to hand back through a function response (~180 DPI at
 // 8.5in — fine for print); 2k results can exceed the response size limit.
 const IMAGE_SIZE = '1.5k';
+// Hard ceiling for a job-start payload. Netlify background functions reject
+// invocations over ~256 KB (HTTP 413); 240 KB leaves margin for the prompt
+// and JSON overhead. Reference images are shrunk/dropped to fit — see
+// generatePageImage.
+const JOB_PAYLOAD_BUDGET = 240000;
 
 const isProduction = import.meta.env.PROD;
 const FUNCTION_URL = '/.netlify/functions/nanogpt';
@@ -50,9 +55,10 @@ function notConfiguredError() {
 // (~150 KB) before sending; that's plenty for the models to work from.
 // Cached per source string so a whole book only pays the cost once.
 const downscaleCache = new Map();
-async function downscaleDataUrl(dataUrl, maxDim = 1024) {
+async function downscaleDataUrl(dataUrl, maxDim = 1024, quality = 0.85) {
     if (!dataUrl || !dataUrl.startsWith('data:image')) return dataUrl;
-    if (downscaleCache.has(dataUrl)) return downscaleCache.get(dataUrl);
+    const cacheKey = `${maxDim}|${quality}|${dataUrl}`;
+    if (downscaleCache.has(cacheKey)) return downscaleCache.get(cacheKey);
     try {
         const img = new Image();
         await new Promise((resolve, reject) => {
@@ -61,16 +67,18 @@ async function downscaleDataUrl(dataUrl, maxDim = 1024) {
             img.src = dataUrl;
         });
         const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-        if (scale >= 1 && dataUrl.startsWith('data:image/jpeg')) {
-            downscaleCache.set(dataUrl, dataUrl);
+        // Pass the original through only when no shrink or re-encode was
+        // asked for — a smaller maxDim or lower quality must always render.
+        if (scale >= 1 && quality >= 0.85 && dataUrl.startsWith('data:image/jpeg')) {
+            downscaleCache.set(cacheKey, dataUrl);
             return dataUrl;
         }
         const canvas = document.createElement('canvas');
         canvas.width = Math.round(img.naturalWidth * scale);
         canvas.height = Math.round(img.naturalHeight * scale);
         canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        const out = canvas.toDataURL('image/jpeg', 0.85);
-        downscaleCache.set(dataUrl, out);
+        const out = canvas.toDataURL('image/jpeg', quality);
+        downscaleCache.set(cacheKey, out);
         return out;
     } catch {
         return dataUrl; // if anything goes wrong, send the original
@@ -583,12 +591,34 @@ No text, words, letters, or watermarks anywhere in the image.`;
         size: IMAGE_SIZE,
         n: 1
     };
-    const refs = [];
-    if (childPhoto) refs.push(await downscaleDataUrl(childPhoto));
+    const refSources = [];
+    if (childPhoto) refSources.push(childPhoto);
     for (const ref of (referenceImages || []).slice(0, 3)) {
-        if (ref) refs.push(await downscaleDataUrl(ref));
+        if (ref) refSources.push(ref);
     }
-    if (refs.length) body.imageDataUrls = refs;
+    if (refSources.length) {
+        // Background-function invocations reject payloads over ~256 KB
+        // (HTTP 413). The photo alone fits (~150 KB), but a page request
+        // also attaches the cover and a location anchor as references —
+        // ~300 KB — so every story-page start was refused while the cover
+        // passed, and the failure surfaced only as a placeholder page.
+        // Enforce a hard budget: shrink the extra references first, then
+        // drop them (location anchors before the cover), then shrink the
+        // photo. The photo reference always stays.
+        const fits = (urls) => JSON.stringify({ jobId: 'x'.repeat(36), kind: 'image', body: { ...body, imageDataUrls: urls } }).length <= JOB_PAYLOAD_BUDGET;
+        let urls = [];
+        for (const src of refSources) urls.push(await downscaleDataUrl(src));
+        if (!fits(urls)) {
+            for (let i = 1; i < urls.length; i++) urls[i] = await downscaleDataUrl(refSources[i], 640, 0.7);
+        }
+        if (!fits(urls)) {
+            for (let i = 1; i < urls.length; i++) urls[i] = await downscaleDataUrl(refSources[i], 448, 0.6);
+        }
+        while (!fits(urls) && urls.length > 1) urls.pop();
+        if (!fits(urls)) urls[0] = await downscaleDataUrl(refSources[0], 768, 0.72);
+        if (!fits(urls)) urls[0] = await downscaleDataUrl(refSources[0], 512, 0.6);
+        body.imageDataUrls = urls;
+    }
 
     const dataUrl = await callImage(body);
     logger.imageGenerationSuccess(pageNumber, 0, true);

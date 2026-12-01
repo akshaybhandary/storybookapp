@@ -193,6 +193,8 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
             // Generate cover first
             let coverImageUrl = null;
             const locationAnchors = {};
+            let failedImages = 0;
+            let firstImageError = null;
             try {
                 const coverUrl = await generatePageImageWithRetry(
                     `Create a stunning storybook cover illustration. The cover should show ${childName} as the main character in an exciting pose or scene that captures the essence of the story. Style: vibrant, child-friendly, professional children's book cover art. Leave calm, empty space at the top of the image - the title is printed there later. Do not render any title, words, or letters on the cover.`,
@@ -211,6 +213,8 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
                 onPageUpdate(0, coverUrl, completedImages === totalImages);
             } catch (error) {
                 console.warn('Cover generation failed:', error.message);
+                failedImages++;
+                if (!firstImageError) firstImageError = error.message;
                 completedImages++;
                 onPageUpdate(0, null, completedImages === totalImages);
             }
@@ -247,12 +251,26 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
                     onPageUpdate(pageData.pageNumber, imageUrl, completedImages === totalImages);
                 } catch (error) {
                     console.warn(`Page ${pageData.pageNumber} image failed:`, error.message);
+                    failedImages++;
+                    if (!firstImageError) firstImageError = error.message;
                     completedImages++;
                     onPageUpdate(pageData.pageNumber, null, completedImages === totalImages);
                 }
             }
 
             // All done! (viewer will update isGenerating: false from the last onPageUpdate)
+            //
+            // If EVERY illustration failed, the viewer would otherwise open
+            // as a "ready" book of placeholder panels with the reason buried
+            // in the console. Surface it on the error step instead, so
+            // closing the viewer lands on an explanation, not silence.
+            if (failedImages >= totalImages) {
+                setError({
+                    title: 'Illustrations failed',
+                    message: `None of the illustrations could be generated.\n\nFirst error: ${firstImageError || 'unknown error'}\n\nPlease try again in a moment.`
+                });
+                setStep(4);
+            }
 
         } catch (error) {
             console.error('Error generating story:', error);

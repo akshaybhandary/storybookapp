@@ -28,10 +28,11 @@ const ALLOWED_ORIGINS = new Set([
     'http://127.0.0.1:8888',
 ]);
 
-// A full 24-page book is 25 image calls. 60/day per IP is one book plus
-// retries — enough for a family making one or two books in a sitting, while
-// keeping worst-case image spend per IP near $2/day.
-export const DEFAULT_IMAGE_DAILY_CAP = 60;
+// A full 24-page book is 25 image calls. 300/day per IP leaves room for
+// retries, regenerations and several books in a sitting (e.g. a household
+// behind one NAT address), while keeping worst-case image spend per IP
+// near $11/day; the global cap below bounds the site-wide total.
+export const DEFAULT_IMAGE_DAILY_CAP = 300;
 export const DEFAULT_CHAT_DAILY_CAP = 120;
 
 // A single IP cap does not bound an attacker with many IPs. This is the
