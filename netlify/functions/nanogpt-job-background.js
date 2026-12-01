@@ -23,6 +23,7 @@ import {
     guardRequest,
     DEFAULT_CHAT_DAILY_CAP,
     DEFAULT_IMAGE_DAILY_CAP,
+    GLOBAL_IMAGE_DAILY_CAP,
 } from '../lib/guard.js';
 
 // These handlers run in Lambda compatibility mode, where the Blobs context
@@ -76,6 +77,7 @@ export const handler = async (event) => {
     const denied = await guardRequest(event, {
         bucket: kind === 'image' ? 'image' : 'chat',
         cap: kind === 'image' ? DEFAULT_IMAGE_DAILY_CAP : DEFAULT_CHAT_DAILY_CAP,
+        globalCap: kind === 'image' ? GLOBAL_IMAGE_DAILY_CAP : undefined,
     });
     if (denied) {
         // Background-function responses never reach the client, so a refusal

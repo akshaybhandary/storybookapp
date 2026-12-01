@@ -28,11 +28,17 @@ const ALLOWED_ORIGINS = new Set([
     'http://127.0.0.1:8888',
 ]);
 
-// A full 24-page book is 25 image calls. 300/day per IP leaves room for
-// about a dozen books — retries, shared household IPs and carrier NATs
-// included — while still capping worst-case image spend per IP per day.
-export const DEFAULT_IMAGE_DAILY_CAP = 300;
+// A full 24-page book is 25 image calls. 60/day per IP is one book plus
+// retries — enough for a family making one or two books in a sitting, while
+// keeping worst-case image spend per IP near $2/day.
+export const DEFAULT_IMAGE_DAILY_CAP = 60;
 export const DEFAULT_CHAT_DAILY_CAP = 120;
+
+// A single IP cap does not bound an attacker with many IPs. This is the
+// site-wide ceiling for image generations per day (~$43 of Seedream at
+// $0.036/image). Blobs writes can race, so it is approximate — it exists to
+// turn an unbounded bill into a bad afternoon, not to be exact.
+export const GLOBAL_IMAGE_DAILY_CAP = 1200;
 
 const LIMITS_STORE = 'generation-limits';
 
@@ -151,9 +157,28 @@ export async function checkDailyCap(event, bucket, cap) {
     }
 }
 
+// Site-wide counter for the day. Same fail-open contract as the per-IP cap.
+export async function checkGlobalCap(event, bucket, cap) {
+    const store = limitsStore(event);
+    if (!store) return { ok: true, skipped: 'store-unavailable' };
+
+    const day = new Date().toISOString().slice(0, 10);
+    const key = `${bucket}:${day}:global`;
+
+    try {
+        const current = Number(await store.get(key)) || 0;
+        if (current >= cap) return { ok: false, count: current, cap };
+        await store.set(key, String(current + 1));
+        return { ok: true, count: current + 1, cap };
+    } catch (error) {
+        console.error('global cap read/write failed:', error.message);
+        return { ok: true, skipped: 'store-error' };
+    }
+}
+
 // One call that runs the origin check, Turnstile and the daily cap. Returns a
 // ready-to-return response when the request should be refused, otherwise null.
-export async function guardRequest(event, { bucket, cap }) {
+export async function guardRequest(event, { bucket, cap, globalCap }) {
     const origin = requestOrigin(event);
     if (origin && !isAllowedOrigin(origin)) {
         return json(403, { error: 'Origin not allowed' }, event);
@@ -170,6 +195,16 @@ export async function guardRequest(event, { bucket, cap }) {
             error: 'Daily generation limit reached. Try again tomorrow.',
             limit: limited.cap,
         }, event);
+    }
+
+    if (globalCap) {
+        const global = await checkGlobalCap(event, bucket, globalCap);
+        if (!global.ok) {
+            console.error(`GLOBAL_CAP_HIT bucket=${bucket} count=${global.count}`);
+            return json(429, {
+                error: 'We are at capacity for today. Please try again tomorrow.',
+            }, event);
+        }
     }
 
     return null;

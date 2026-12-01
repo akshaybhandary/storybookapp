@@ -2,15 +2,15 @@ import { useState } from 'react';
 import { usePricing } from '../utils/pricing';
 import { SAMPLE_COVER, SAMPLE_PAGE02, SAMPLE_PAGE08 } from '../assets/sampleBook';
 
-// Submit an email to a Netlify form (forms are pre-registered in index.html)
-async function submitToNetlifyForm(formName, fields) {
-    const body = new URLSearchParams({ 'form-name': formName, ...fields });
-    const res = await fetch('/', {
+// Join the waitlist. Netlify Forms are disabled on this site, so this posts
+// to the email-unlock function, which records the address in Blobs.
+async function submitWaitlist(email) {
+    const res = await fetch('/.netlify/functions/email-unlock', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString()
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, source: 'waitlist' })
     });
-    if (!res.ok) throw new Error(`Form submission failed (${res.status})`);
+    if (!res.ok) throw new Error(`Waitlist signup failed (${res.status})`);
 }
 
 // Quick-start themes — these prefill the real story builder's "Story Theme" field.
@@ -53,7 +53,7 @@ export default function Hero({ onCreateStory }) {
         if (!waitlistEmail || !/.+@.+\..+/.test(waitlistEmail)) return;
         setWaitlistState('sending');
         try {
-            await submitToNetlifyForm('waitlist', { email: waitlistEmail, source: 'landing' });
+            await submitWaitlist(waitlistEmail);
             setWaitlistState('done');
         } catch (err) {
             console.error(err);

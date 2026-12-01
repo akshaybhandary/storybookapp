@@ -23,7 +23,7 @@
   <div class="wrap">
     <a class="back" href="/">← Back to LumiFables</a>
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: December 2025</p>
+    <p class="updated">Last updated: December 2026</p>
 
     <p><strong>The short version:</strong> you upload a photo so we can put your child in
     a storybook. We use it to make your book, we don't sell it, we don't share it with
@@ -42,9 +42,10 @@
     we rely on your consent for everything we do with your child's photo:</p>
     <ul>
       <li>You must be the parent or legal guardian of the child in the photo (we ask you to confirm this before generating a book).</li>
-      <li>The photo is processed by AI to produce stylized illustrations. We use Google's
-        Gemini AI services for this, which means the photo is transmitted securely to Google
-        for processing.</li>
+      <li>The photo is processed by AI to produce stylized illustrations. Story text is
+        written by a language model served through NanoGPT, and illustrations are created by
+        ByteDance's Seedream image model through the same provider. The photo is transmitted
+        securely to that provider only for the purpose of making your book.</li>
       <li>We do not use photos to train advertising profiles, we do not sell them, and we do not
         publish them anywhere.</li>
       <li>Photos are retained only as needed to create your book and let you re-download it,
@@ -55,13 +56,26 @@
     <p>Stories you create are stored in your browser's local storage on your device, so
     your library stays private to you. Books are only uploaded to our servers when needed
     to generate illustrations or fulfil an order.</p>
+    <p>When you start a checkout, we keep a compressed copy of the book on our servers for
+    <strong>30 days</strong> so that it survives the redirect to our payment provider and can
+    be reopened or re-downloaded afterwards. That copy is deleted automatically after 30 days,
+    and immediately on request.</p>
+
+    <h2>3a. Emails we hold</h2>
+    <p>If you enter your email to read a full preview, join the waitlist, or buy a book, we
+    store the address together with the date and where it came from. We use it to send the
+    thing you asked for (the preview, the discount code, your receipt) and nothing else. Every
+    email we send has an unsubscribe link, and you can ask us to delete the address at any time.</p>
 
     <h2>4. Who else is involved</h2>
     <ul>
-      <li><strong>Google (Gemini)</strong> — generates story text and illustrations from your photo and inputs.</li>
-      <li><strong>Netlify</strong> — hosts our website.</li>
-      <li><strong>Our payment provider</strong> — handles checkout for paid books.</li>
-      <li><strong>Our print partner</strong> — prints and ships physical books (name and details are shown at checkout when you order).</li>
+      <li><strong>NanoGPT</strong> — the AI platform that runs the language and image models
+        (OpenAI's GPT-4o mini for story text, ByteDance's Seedream for illustrations).</li>
+      <li><strong>Netlify</strong> — hosts our website and stores your saved book copy.</li>
+      <li><strong>Stripe</strong> — processes payments. We never see or store your card details.</li>
+      <li><strong>Our print partner (Lulu)</strong> — prints and ships physical books, and
+        receives the delivery name, address and phone number for that purpose.</li>
+      <li><strong>Our email provider</strong> — delivers receipts and any email you asked for.</li>
     </ul>
     <p>Each provider only receives what they need to do their job, and we choose providers
     that offer strong data protection commitments.</p>

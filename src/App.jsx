@@ -5,6 +5,7 @@ import StoryViewer from './components/StoryViewer';
 import Library from './components/Library';
 import Navbar from './components/Navbar';
 import { getSavedStories } from './services/storageService';
+import { loadBookFromServer, markPaid, verifyPurchase } from './services/bookStore';
 import './index.css';
 
 function App() {
@@ -14,32 +15,57 @@ function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
   const [checkoutNotice, setCheckoutNotice] = useState(null); // 'success' | 'cancelled'
 
-  // Stripe Checkout returns the visitor to /?checkout=success|cancelled.
-  // Show a notice once, then clean the URL so a refresh doesn't repeat it.
+  // Stripe Checkout returns the visitor to
+  // /?checkout=success&session_id=cs_... . The URL proves nothing on its own,
+  // so on success we ask Stripe (through verify-purchase) whether that
+  // session was actually paid, then reopen the book from the server copy.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const checkout = params.get('checkout');
-    if (checkout === 'success' || checkout === 'cancelled') {
-      setCheckoutNotice(checkout);
-      // Digital-tier purchases: StoryViewer stashes the book id before
-      // redirecting to Stripe. On success, unlock that book's downloads;
-      // on cancel, just drop the pending marker.
+    const sessionId = params.get('session_id');
+    if (checkout !== 'success' && checkout !== 'cancelled') return;
+
+    setCheckoutNotice(checkout);
+
+    // Clean the URL first so a refresh cannot replay the return.
+    params.delete('checkout');
+    params.delete('session_id');
+    const query = params.toString();
+    window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : ''));
+
+    if (checkout !== 'success' || !sessionId) return;
+
+    let cancelled = false;
+    (async () => {
       try {
-        const pending = localStorage.getItem('lumifables:pending-digital');
-        if (pending) {
-          if (checkout === 'success') {
-            const paid = JSON.parse(localStorage.getItem('lumifables:paid-digital') || '{}');
-            paid[pending] = new Date().toISOString();
-            localStorage.setItem('lumifables:paid-digital', JSON.stringify(paid));
-          }
-          localStorage.removeItem('lumifables:pending-digital');
+        const result = await verifyPurchase(sessionId);
+        if (cancelled) return;
+        if (!result.paid) {
+          // Paid async methods can settle seconds later; tell the truth.
+          setCheckoutNotice('pending');
+          return;
         }
-      } catch { /* storage unavailable — downloads stay locked */ }
-      params.delete('checkout');
-      params.delete('session_id');
-      const query = params.toString();
-      window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : ''));
-    }
+        if (result.bookRef) markPaid(result.bookRef, result);
+        if (!result.bookRef) return;
+
+        const { meta, pages } = await loadBookFromServer(result.bookRef);
+        if (cancelled) return;
+        setCurrentStory({
+          id: result.bookRef,
+          bookRef: result.bookRef,
+          title: meta.title,
+          childName: meta.childName,
+          pages,
+          isGenerating: false,
+        });
+        setActiveModal('viewer');
+      } catch (err) {
+        console.error('Restore after checkout failed:', err);
+        if (!cancelled) setCheckoutNotice('restore-failed');
+      }
+    })();
+
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -121,8 +147,12 @@ function App() {
         <div className={`checkout-banner ${checkoutNotice}`} role="status">
           <span>
             {checkoutNotice === 'success'
-              ? '🎉 Payment received — thank you! Your order is in our queue and we\'ll follow up by email with delivery details.'
-              : 'Checkout cancelled — no charge was made. Your book is still here whenever you\'re ready.'}
+              ? '🎉 Payment received — your book is open below with downloads unlocked. A receipt is on its way by email.'
+              : checkoutNotice === 'pending'
+                ? 'Your payment is still being confirmed by Stripe. Refresh in a minute — nothing is lost, and you will not be charged twice.'
+                : checkoutNotice === 'restore-failed'
+                  ? 'Payment confirmed, but we could not reopen your book just now. Open My Library to find it, or reply to your receipt email and we will help.'
+                  : 'Checkout cancelled — no charge was made. Your book is still here whenever you\'re ready.'}
           </span>
           <button className="checkout-banner-close" onClick={() => setCheckoutNotice(null)} aria-label="Dismiss">&times;</button>
         </div>

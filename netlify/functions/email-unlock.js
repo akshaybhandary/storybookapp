@@ -45,9 +45,9 @@ export const handler = async (event) => {
         return json(429, { error: 'Too many attempts today. Please try again tomorrow.' }, event);
     }
 
-    let email;
+    let email, source;
     try {
-        ({ email } = JSON.parse(event.body || '{}'));
+        ({ email, source } = JSON.parse(event.body || '{}'));
     } catch {
         return json(400, { error: 'Invalid JSON body' }, event);
     }
@@ -55,13 +55,21 @@ export const handler = async (event) => {
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
         return json(422, { error: 'Please enter a valid email address' }, event);
     }
+    // Only a known set of entry points is recorded — the field is a label,
+    // not free text that could carry anything into the store.
+    const SOURCES = new Set(['viewer-gate', 'waitlist', 'hero']);
+    const tag = SOURCES.has(source) ? source : 'viewer-gate';
 
     try {
         try { connectLambda(event); } catch { /* context may already be set */ }
         const store = getStore('email-unlocks');
         const existing = await store.get(email, { type: 'json' }).catch(() => null);
         if (!existing) {
-            await store.setJSON(email, { email, at: new Date().toISOString(), source: 'viewer-gate' });
+            await store.setJSON(email, { email, at: new Date().toISOString(), source: tag });
+        } else if (existing.source !== tag && tag === 'waitlist') {
+            // Keep the first source, but note that this address also joined
+            // the list — that is the one that carries a discount promise.
+            await store.setJSON(email, { ...existing, alsoWaitlist: true });
         }
     } catch (error) {
         // A storage hiccup must not lock a reader out of a book they made.

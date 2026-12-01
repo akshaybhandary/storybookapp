@@ -6,6 +6,15 @@ import { buildPrintPdf, buildPrintPdfWithCount, buildCoverPdf } from '../utils/p
 import { loadPrintFontBytes } from '../utils/printFonts';
 import { startCheckout } from '../services/checkoutService';
 import { turnstileHeaders } from '../services/turnstile';
+import {
+    fetchPaidStatus,
+    getBookRef,
+    isStoryPaid,
+    markPaid,
+    mintBookRef,
+    saveBookToServer,
+    setBookRef,
+} from '../services/bookStore';
 import { usePricing } from '../utils/pricing';
 
 // Convert an image data URL to JPEG (the PDF builder embeds JPEG directly).
@@ -72,21 +81,7 @@ async function uploadBookFile(orderRef, part, bytes, uploadToken) {
 // and hands back a short-lived token bound to it, because the upload endpoint
 // refuses writes that do not carry one.
 async function requestUploadToken() {
-    const res = await fetch('/.netlify/functions/book-upload-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(await turnstileHeaders()) },
-        body: '{}'
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.status === 501) {
-        const err = new Error(data.message || 'Print ordering is coming soon.');
-        err.notConfigured = true;
-        throw err;
-    }
-    if (!res.ok || !data.orderRef || !data.token) {
-        throw new Error(data.error || 'Could not start your order. Please try again.');
-    }
-    return data; // { orderRef, token, expiresAt }
+    return mintBookRef(await turnstileHeaders());
 }
 
 export default function StoryViewer({ story, onClose, onStorySaved, isGenerating = false }) {
@@ -97,6 +92,7 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
     const [digitalPaid, setDigitalPaid] = useState(false);
     const [orderMessage, setOrderMessage] = useState(null);
     const [isPreparingPrint, setIsPreparingPrint] = useState(false);
+    const [isPreparingDigital, setIsPreparingDigital] = useState(false);
     const [reviewTier, setReviewTier] = useState(null);
     // Email gate: the cover + first story pages are free to read; the rest
     // of the book unlocks when the reader leaves an email (once per device).
@@ -132,17 +128,22 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
         }
     };
 
-    // Digital downloads (PDF + eBook) unlock per-book after the digital
-    // checkout. App.jsx records the purchase in localStorage when Stripe
-    // redirects back with ?checkout=success.
+    // Digital downloads unlock per book after a verified payment. The local
+    // flag is a cache; the server record is the source of truth, so a book
+    // bought on another device unlocks here too.
     useEffect(() => {
-        try {
-            const paid = JSON.parse(localStorage.getItem('lumifables:paid-digital') || '{}');
-            setDigitalPaid(!!paid[story.id]);
-        } catch {
-            setDigitalPaid(false);
-        }
-    }, [story.id]);
+        let cancelled = false;
+        const ref = story.bookRef || getBookRef(story.id) || story.id;
+        setDigitalPaid(isStoryPaid(story));
+        (async () => {
+            const serverPaid = await fetchPaidStatus(ref);
+            if (!cancelled && serverPaid) {
+                markPaid(ref);
+                setDigitalPaid(true);
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [story.id, story.bookRef]);
 
     // Calculate generation progress for loading indicator
     const totalPages = story.pages?.length || 0;
@@ -169,7 +170,10 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
         }
     };
 
+    // The print stylesheet renders every page, so "Print" is the digital
+    // edition in disguise — it must not hand out a free copy of the book.
     const handlePrint = () => {
+        if (!digitalPaid) return startDigitalCheckout();
         window.print();
     };
 
@@ -227,6 +231,14 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
             await uploadBookFile(orderRef, 'interior', interior, token);
             await uploadBookFile(orderRef, 'cover', coverPdf, token);
             await uploadBookFile(orderRef, 'meta', new TextEncoder().encode(JSON.stringify({ pageCount })), token);
+            // Keep a copy of the book itself so it survives the redirect and
+            // can be reopened later; the print PDFs are already in Blobs.
+            try {
+                await saveBookToServer(story, { bookId: orderRef, token });
+                setBookRef(story.id, orderRef);
+            } catch (saveErr) {
+                console.warn('Book copy not saved (print files are unaffected):', saveErr);
+            }
             const { url } = await startCheckout(tier, { bookRef: orderRef });
             window.location.href = url;
         } catch (err) {
@@ -240,21 +252,34 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
         }
     };
 
-    // Send the reader to Stripe for the digital tier, remembering which book
-    // the purchase belongs to so App.jsx can unlock it on return.
+    // Send the reader to Stripe for the digital tier. The book is copied to
+    // the server first, under a reference the server mints — that reference
+    // is what the payment carries, so the book can be restored (and the
+    // purchase verified) when Stripe redirects back.
     const startDigitalCheckout = async () => {
+        if (isPreparingDigital) return;
         setOrderMessage(null);
+        setIsPreparingDigital(true);
         try {
-            localStorage.setItem('lumifables:pending-digital', story.id);
-            const { url } = await startCheckout('digital', { bookRef: story.id });
+            setOrderMessage('Saving your book…');
+            const { orderRef, token } = await requestUploadToken();
+            await saveBookToServer(story, {
+                bookId: orderRef,
+                token,
+                onProgress: (done, total) => setOrderMessage(`Saving your book… ${done}/${total}`),
+            });
+            setBookRef(story.id, orderRef);
+            setOrderMessage('Taking you to secure checkout…');
+            const { url } = await startCheckout('digital', { bookRef: orderRef });
             window.location.href = url;
         } catch (err) {
-            localStorage.removeItem('lumifables:pending-digital');
             if (err.notConfigured) {
                 setOrderMessage('Digital downloads are launching soon! Join the waitlist on the homepage for $5 off your first order. 💌');
             } else {
                 setOrderMessage(err.message);
             }
+        } finally {
+            setIsPreparingDigital(false);
         }
     };
 
@@ -324,7 +349,7 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
             <div className="modal-content story-book-modal">
                 <button className="modal-close" onClick={onClose}>&times;</button>
 
-                <div className="storybook-viewer">
+                <div className={`storybook-viewer ${digitalPaid ? 'print-full' : 'print-locked'}`}>
                     <div className="storybook-header">
                         <h2>
                             {story.title}
@@ -356,12 +381,17 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                                     </>
                                 )}
                             </button>
-                            <button className="action-btn" onClick={handlePrint} disabled={isGenerating}>
+                            <button
+                                className="action-btn"
+                                onClick={handlePrint}
+                                disabled={isGenerating || isPreparingDigital}
+                                title={digitalPaid ? 'Print or save as PDF' : 'Printing is included with the digital edition'}
+                            >
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"></path>
                                     <path d="M6 14h12v8H6z"></path>
                                 </svg>
-                                Print
+                                {digitalPaid ? 'Print' : `Print — ${pricing.symbol}${pricing.prices.digital} ${pricing.label}`}
                             </button>
                             <button
                                 className="action-btn ebook-btn"
@@ -469,7 +499,10 @@ export default function StoryViewer({ story, onClose, onStorySaved, isGenerating
                                 </button>
                             </div>
                             {gateError && <p className="email-gate-error">{gateError}</p>}
-                            <p className="email-gate-note">We&apos;ll only email you about your book. No spam, ever.</p>
+                            <p className="email-gate-note">
+                                We&apos;ll only email you about your book — no spam, ever. By continuing you
+                                agree to our <a href="/privacy.html" target="_blank" rel="noopener noreferrer">privacy policy</a>.
+                            </p>
                         </div>
                     ) : (
                     <div className="book-spread">

@@ -201,6 +201,20 @@ exports.handler = async (event) => {
     const pageCount = await readPageCount(event, bookRef, tier);
     if (!process.env.URL) return json(501, { error: 'not_configured', message: 'Site URL env missing.' });
 
+    // Idempotency: a Stripe retry or a duplicate webhook must not buy a
+    // second book. Every created job is recorded against the book ref, so an
+    // existing successful record is the answer.
+    try {
+        try { connectLambda(event); } catch { /* already connected */ }
+        const prior = await getStore('book-files').get(`${bookRef}/status`, { type: 'json' }).catch(() => null);
+        if (prior && prior.ok === true && prior.luluJobId) {
+            console.log(`LULU_DUPLICATE bookRef=${bookRef} job=${prior.luluJobId}`);
+            return json(200, { orderId: prior.luluJobId, status: prior.status || null, duplicate: true });
+        }
+    } catch (err) {
+        console.error('lulu idempotency check failed:', err);
+    }
+
     const base = lulu.base;
     const shippingLevel = process.env.LULU_SHIPPING_LEVEL || 'MAIL';
     // Dry runs may price an alternate print spec without touching the

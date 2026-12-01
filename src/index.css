@@ -1385,9 +1385,12 @@ body {
         background: white !important;
     }
 
-    /* Show ALL pages for printing */
-    .book-page-spread,
-    .book-cover-page {
+    /* Only the digital edition prints the whole book. Without the
+       .print-full class each spread keeps its inline display, so an unpaid
+       reader printing the page gets the spread they are looking at — not a
+       free copy of all 25 pages. */
+    .print-full .book-page-spread,
+    .print-full .book-cover-page {
         display: flex !important;
         page-break-after: always;
         page-break-inside: avoid;
