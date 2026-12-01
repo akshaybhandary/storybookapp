@@ -111,20 +111,25 @@ async function handleSave(event) {
     try {
         await db.setJSON(`${bookId}/chunk-${index}`, cleaned);
 
+        // Do NOT merge from a previous read: Blobs reads can miss for a
+        // moment after a write, so two chunks uploading back to back would
+        // otherwise let the last one reset the title to the default. The
+        // client sends the full meta with every chunk instead.
         const existing = await db.get(`${bookId}/meta`, { type: 'json' }).catch(() => null);
         const isLast = index === total - 1;
-        const merged = {
+        await db.setJSON(`${bookId}/meta`, {
             title: String(meta?.title || existing?.title || 'My Storybook').slice(0, 200),
             childName: String(meta?.childName || existing?.childName || '').slice(0, 80),
             chunkCount: total,
             pageCount: Number(meta?.pageCount) || existing?.pageCount || null,
             savedAt: existing?.savedAt || new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-            complete: isLast,
-        };
-        await db.setJSON(`${bookId}/meta`, merged);
+            // A late retry of an early chunk must not un-complete a book that
+            // already finished uploading.
+            complete: isLast || Boolean(existing?.complete && existing.chunkCount === total),
+        });
 
-        return json(200, { ok: true, chunkIndex: index, complete: merged.complete }, event);
+        return json(200, { ok: true, chunkIndex: index }, event);
     } catch (error) {
         console.error('book-save failed:', error.message);
         return json(500, { error: 'Could not save the book. Please try again.' }, event);

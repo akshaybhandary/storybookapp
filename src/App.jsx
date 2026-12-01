@@ -25,29 +25,47 @@ function App() {
     const sessionId = params.get('session_id');
     if (checkout !== 'success' && checkout !== 'cancelled') return;
 
-    setCheckoutNotice(checkout);
-
     // Clean the URL first so a refresh cannot replay the return.
     params.delete('checkout');
     params.delete('session_id');
     const query = params.toString();
     window.history.replaceState({}, '', window.location.pathname + (query ? `?${query}` : ''));
 
-    if (checkout !== 'success' || !sessionId) return;
+    if (checkout === 'cancelled') {
+      setCheckoutNotice('cancelled');
+      return;
+    }
+    // ?checkout=success on its own proves nothing — anyone can type it. Only
+    // claim a payment once Stripe has confirmed the session.
+    if (!sessionId) {
+      setCheckoutNotice('unconfirmed');
+      return;
+    }
 
     let cancelled = false;
     (async () => {
+      let result;
       try {
-        const result = await verifyPurchase(sessionId);
-        if (cancelled) return;
-        if (!result.paid) {
-          // Paid async methods can settle seconds later; tell the truth.
-          setCheckoutNotice('pending');
-          return;
-        }
-        if (result.bookRef) markPaid(result.bookRef, result);
-        if (!result.bookRef) return;
+        result = await verifyPurchase(sessionId);
+      } catch (err) {
+        // Could not reach Stripe, or the session id is not one of ours. Say
+        // that, rather than claiming a payment we never confirmed.
+        console.error('Could not verify the checkout session:', err);
+        if (!cancelled) setCheckoutNotice('unconfirmed');
+        return;
+      }
+      if (cancelled) return;
+      if (!result.paid) {
+        // Paid async methods can settle seconds later; tell the truth.
+        setCheckoutNotice('pending');
+        return;
+      }
 
+      setCheckoutNotice('success');
+      if (result.bookRef) markPaid(result.bookRef, result);
+      if (!result.bookRef) return;
+
+      try {
         const { meta, pages } = await loadBookFromServer(result.bookRef);
         if (cancelled) return;
         setCurrentStory({
@@ -152,7 +170,9 @@ function App() {
                 ? 'Your payment is still being confirmed by Stripe. Refresh in a minute — nothing is lost, and you will not be charged twice.'
                 : checkoutNotice === 'restore-failed'
                   ? 'Payment confirmed, but we could not reopen your book just now. Open My Library to find it, or reply to your receipt email and we will help.'
-                  : 'Checkout cancelled — no charge was made. Your book is still here whenever you\'re ready.'}
+                  : checkoutNotice === 'unconfirmed'
+                    ? 'This link does not match a payment we can confirm, so nothing has been unlocked. If you were charged, open My Library or reply to your receipt email and we will sort it out.'
+                    : 'Checkout cancelled — no charge was made. Your book is still here whenever you\'re ready.'}
           </span>
           <button className="checkout-banner-close" onClick={() => setCheckoutNotice(null)} aria-label="Dismiss">&times;</button>
         </div>

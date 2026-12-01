@@ -115,18 +115,16 @@ export async function saveBookToServer(story, { bookId, token, onProgress } = {}
     if (pages.length === 0) throw new Error('This book has no illustrations to save yet.');
 
     const chunkCount = Math.ceil(pages.length / PAGES_PER_CHUNK);
+    // The full meta goes with every chunk: the store can miss a read for a
+    // moment after a write, so the server must not depend on reading the
+    // previous chunk's meta to keep the title.
+    const meta = { title: story.title, childName: story.childName, pageCount: pages.length };
     for (let i = 0; i < chunkCount; i++) {
         const chunk = pages.slice(i * PAGES_PER_CHUNK, (i + 1) * PAGES_PER_CHUNK);
         const res = await fetch(BOOKS_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-upload-token': token },
-            body: JSON.stringify({
-                bookId,
-                chunkIndex: i,
-                chunkCount,
-                pages: chunk,
-                meta: i === 0 ? { title: story.title, childName: story.childName, pageCount: pages.length } : undefined,
-            }),
+            body: JSON.stringify({ bookId, chunkIndex: i, chunkCount, pages: chunk, meta }),
         });
         if (!res.ok) {
             const body = await res.json().catch(() => ({}));
@@ -136,16 +134,35 @@ export async function saveBookToServer(story, { bookId, token, onProgress } = {}
     return { bookId, pageCount: pages.length };
 }
 
-export async function loadBookFromServer(bookId) {
-    const res = await fetch(`${BOOKS_URL}?id=${encodeURIComponent(bookId)}`);
-    if (res.status === 410) {
-        const err = new Error('This saved copy has expired.');
-        err.expired = true;
-        throw err;
+// A book is written in chunks moments before the redirect, so the very first
+// read can land inside the store's short read-after-write window. Retry
+// rather than telling a paying customer their book is gone.
+export async function loadBookFromServer(bookId, { attempts = 6 } = {}) {
+    let lastError;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+        try {
+            const res = await fetch(`${BOOKS_URL}?id=${encodeURIComponent(bookId)}`);
+            if (res.status === 410) {
+                const err = new Error('This saved copy has expired.');
+                err.expired = true;
+                throw err;
+            }
+            if (res.status === 404 || res.status === 409) {
+                lastError = new Error(res.status === 409 ? 'This book is still being saved.' : 'Could not find this book.');
+                lastError.retryable = true;
+                await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+                continue;
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not load this book.');
+            return data; // { meta, pages }
+        } catch (err) {
+            if (err.expired) throw err;
+            lastError = err;
+            await new Promise(r => setTimeout(r, 1000 * (attempt + 1)));
+        }
     }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Could not load this book.');
-    return data; // { meta, pages }
+    throw lastError || new Error('Could not load this book.');
 }
 
 // Ask Stripe (via our function) whether a checkout session was really paid.
