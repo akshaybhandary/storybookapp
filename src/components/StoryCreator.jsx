@@ -474,7 +474,7 @@ export default function StoryCreator({ onClose, onStoryGenerated, onPageUpdate }
                                     marginTop: '1rem',
                                     textAlign: 'center'
                                 }}>
-                                    ⏱️ This might take about 10 minutes — we're illustrating a full 24-page book. Please don't close your browser!
+                                    ⏱️ This might take about 25 minutes — we're illustrating a full 24-page book. Please don't close your browser!
                                 </p>
                             </div>
                         </div>

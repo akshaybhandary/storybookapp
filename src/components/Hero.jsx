@@ -94,7 +94,7 @@ export default function Hero({ onCreateStory }) {
                 </div>
 
                 <h1 className="hero-title hero-magic-title">
-                    Make a storybook <span className="gradient-text">starring your kid</span> — in the next 5 minutes
+                    Make a storybook <span className="gradient-text">starring your kid</span> — in about 25 minutes
                 </h1>
 
                 <p className="hero-subtitle">
@@ -193,7 +193,7 @@ export default function Hero({ onCreateStory }) {
                     </div>
                     <div className="feature-card">
                         <span className="feature-icon">⚡</span>
-                        <h3>5 minutes, really</h3>
+                        <h3>Easy, really</h3>
                         <p>No account, no design skills. Preview the finished book before paying a cent.</p>
                     </div>
                 </div>
@@ -218,7 +218,7 @@ export default function Hero({ onCreateStory }) {
                         </div>
                         <ul className="pricing-features">
                             <li>✓ High-res PDF download</li>
-                            <li>✓ 5 or 10 illustrated pages + cover</li>
+                            <li>✓ 24 illustrated story pages + cover</li>
                             <li>✓ Personalized to your child</li>
                             <li>✓ Print at home or local shop</li>
                             <li>✓ Instant delivery</li>
@@ -343,7 +343,7 @@ export default function Hero({ onCreateStory }) {
             {/* Final CTA */}
             <section className="final-cta">
                 <h2>Ready to Create Magic?</h2>
-                <p>It takes just 5 minutes to create a story your child will treasure forever.</p>
+                <p>It takes about 25 minutes to create a story your child will treasure forever.</p>
                 <button className="cta-button primary large" onClick={onCreateStory}>
                     <span className="button-content">
                         Start Creating - It's Free
